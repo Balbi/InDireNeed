@@ -16,9 +16,8 @@ and find your item. For gear, click Track gear and set a priority for either
 or both specs. For quest items and other drops, choose Need or Want.
 
 In Guild needs, choose Online only to see where your guildmates still need
-loot. Drops are grouped by boss. Click a drop's player name or count for
-individual priorities, or a dungeon member count for everyone who needs
-that dungeon. Click Whisper beside an online guildmate to plan a run.
+loot. Drops are grouped by boss. Hover over a drop's player name or count to
+see names and priorities. Click a dungeon member count for the full roster. Click Whisper beside an online guildmate to plan a run.
 Use My wishlist to search across dungeons and update priorities. Receiving a
 tracked drop clears it from your wishlist and confirms its removal in chat.
 

@@ -310,7 +310,7 @@ end
 local function guildRows(d, query)
     local rows, items = {}, {}
     for who, needs in pairs(results[d]) do
-        if rosterView and not rosterView.id then
+        if rosterView then
             rows[#rows + 1] = { header = who, who = who, count = plural(#needs, "item", "items") }
         else
             for _, e in ipairs(needs) do
@@ -320,13 +320,6 @@ local function guildRows(d, query)
         end
     end
     if rosterView then
-        if rosterView.id then
-            for who, e in pairs(items[rosterView.id] or {}) do
-                if e.allSources or matches(rosterView.boss, query) then
-                    rows[#rows + 1] = { header = who, who = who, intent = e.intent, itemID = e.id }
-                end
-            end
-        end
         for _, row in ipairs(rows) do row.presence = ns.Presence(row.who) end
         table.sort(rows, function(a, b)
             local aOnline = a.presence == "Online" or a.presence == "You"
@@ -340,13 +333,16 @@ local function guildRows(d, query)
     for _, boss in ipairs(d.bosses) do
         local listed = false
         for i = 2, #boss do
-            local id, count, single = boss[i], 0, nil
+            local id, members = boss[i], {}
             for who, e in pairs(items[id] or {}) do
-                if e.allSources or matches(boss[1], query) then count, single = count + 1, who end
+                if e.allSources or matches(boss[1], query) then
+                    members[#members + 1] = { name = who, intent = e.intent }
+                end
             end
-            if count > 0 then
+            if #members > 0 then
+                table.sort(members, function(a, b) return a.name < b.name end)
                 if not listed then rows[#rows + 1] = { header = boss[1] } listed = true end
-                rows[#rows + 1] = { id = id, boss = boss[1], members = count == 1 and single or plural(count, "player", "players") }
+                rows[#rows + 1] = { id = id, members = members }
                 if not seen[id] then seen[id], total = true, total + 1 end
             end
         end
@@ -358,7 +354,6 @@ local function searchField()
     return filters[mode] and needsSearch or lootSearch
 end
 
-local itemColor
 local function renderDetail(reset)
     local rows = {}
     local query = searchField():GetText():lower()
@@ -384,9 +379,7 @@ local function renderDetail(reset)
                 rows, total = guildRows(current, query)
             end
             if rosterView then
-                title:SetText(rosterView.id and ns.items[rosterView.id][1] or current.name)
-                if rosterView.id then title:SetTextColor(itemColor(rosterView.id)) end
-                subtitle:SetText((rosterView.boss and rosterView.boss .. ", " or "") .. plural(#rows, "member", "members"))
+                subtitle:SetText(plural(#rows, "member", "members"))
                 rosterButton.caption:SetText("Back to loot")
             else
                 subtitle:SetText(plural(total, "needed drop", "needed drops"))
@@ -613,7 +606,7 @@ local function paintDungeon(row, d)
 end
 
 local requestedQuality = {}
-function itemColor(id)
+local function itemColor(id)
     local quality = C_Item.GetItemQualityByID and C_Item.GetItemQualityByID(id)
     if quality == nil then
         if C_Item.RequestLoadItemDataByID and not requestedQuality[id] then
@@ -806,6 +799,18 @@ local function openGear(id)
     editor:Show()
 end
 
+local function showMembersTip(area)
+    local entry = area:GetParent().entry
+    if not entry or not entry.members then return end
+    GameTooltip:SetOwner(area, "ANCHOR_LEFT")
+    GameTooltip:SetText(ns.items[entry.id][1], itemColor(entry.id))
+    for _, member in ipairs(entry.members) do
+        GameTooltip:AddDoubleLine(member.name, summary(member.intent, entry.id),
+            primary[1], primary[2], primary[3], muted[1], muted[2], muted[3])
+    end
+    GameTooltip:Show()
+end
+
 local function makeLoot(parent, w, h)
     local row = CreateFrame("Frame", nil, parent)
     row:SetSize(w, h - 1)
@@ -840,9 +845,21 @@ local function makeLoot(parent, w, h)
         selectionMark(b)
         row.drops[i] = b
     end
-    row.members = button(row, "", w - 171, 5, 165, 27, function()
-        rosterView = { dungeon = current, id = row.entry.id, boss = row.entry.boss }
-        renderDetail(true)
+    row.members = CreateFrame("Frame", nil, row)
+    row.members:SetSize(196, h - 1)
+    row.members:SetPoint("TOPRIGHT", -8, 0)
+    row.members:EnableMouse(true)
+    row.members.caption = row.members:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    row.members.caption:SetJustifyH("RIGHT")
+    row.members.caption:SetWidth(196)
+    row.members.caption:SetWordWrap(false)
+    row.members.hint = label(row.members, "GameFontHighlightSmall", 0, 20, 196, muted)
+    row.members.hint:SetJustifyH("RIGHT")
+    row.members.hint:SetText("Hover for names")
+    row.members:SetScript("OnEnter", showMembersTip)
+    row.members:SetScript("OnLeave", GameTooltip_Hide)
+    row.members:SetScript("OnHide", function(self)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     row.whisper = button(row, "Whisper", w - 68, 6, 62, 25, function()
         if row.entry and row.entry.who then ChatFrameUtil.SendTell(row.entry.who) end
@@ -855,7 +872,16 @@ end
 local function paintLoot(row, e, index)
     local isItem = e.id ~= nil
     row.members:SetShown(e.members ~= nil)
-    row.members.caption:SetText(e.members or "")
+    if e.members then
+        local count = #e.members
+        local caption = row.members.caption
+        caption:ClearAllPoints()
+        caption:SetPoint("RIGHT", 0, count > 1 and 7 or 0)
+        caption:SetText(count == 1 and e.members[1].name or plural(count, "player", "players"))
+        caption:SetTextColor(unpack(count > 1 and accent or primary))
+        row.members.hint:SetShown(count > 1)
+        if GameTooltip:IsOwned(row.members) then showMembersTip(row.members) end
+    end
     row.art:SetShown(isItem)
     row.name:SetShown(isItem)
     row.meta:SetShown(isItem)
@@ -897,7 +923,6 @@ local function paintLoot(row, e, index)
         row.fill:SetColorTexture(unpack(raised))
         row.heading:SetWidth(row:GetWidth() - (e.who and 365 or 24))
         row.heading:SetText(e.header)
-        if e.intent then row.memberCount:SetText(summary(e.intent, e.itemID)) end
     end
 end
 
@@ -918,7 +943,7 @@ local function makeGuide()
     section(134, "Track equipment", "Click Track gear. Choose BiS (Best in Slot), Upgrade or Want for Main Spec, Off Spec or both. Click a selected priority again to clear it. Vanity tracks appearance and clears both spec choices.")
     section(213, "Track other drops", "Need a drop for a quest or recipe? Mark it Need. Use Want for an optional pickup. Click the same choice again to take it off your list.")
     section(277, "Edit your wishlist", "In My wishlist, search or filter to find a drop across dungeons. Click its priority to edit it. When you receive a tracked item, it leaves your list and a message appears in chat.")
-    section(341, "Plan a guild run", "Guild needs groups drops by boss. Click a name or player count beside a drop to see priorities. Click a dungeon member count for the whole group. Use Whisper to ask an online guildmate along.")
+    section(341, "Plan a guild run", "Guild needs groups drops by boss. Hover over a name or player count beside a drop to see who needs it and their priorities. Click a dungeon member count for the whole group. Use Whisper to ask an online guildmate along.")
     label(page, "GameFontHighlightSmall", 25, 416, 828, muted):SetText("Open the board with /dn or the minimap button. Drag the button to move it around the map.")
     page:Hide()
     return page
