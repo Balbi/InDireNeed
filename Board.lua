@@ -17,6 +17,7 @@ local priorityColors = { Want = accent, Need = seaGlass, Upgrade = accent, BiS =
 local paper = "Interface\\Buttons\\WHITE8X8"
 local iconKey = "Interface\\Icons\\INV_Misc_Key_14"
 local emblem = "Interface\\AddOns\\InDireNeed\\Media\\Standard"
+local pages, makePage, activePage = {}, {}, nil
 local workspace, guide
 local frame, sidebar, detail, dungeonSearch, lootSearch, title, subtitle, interest, crest, empty, action, footer
 local tabs, selectedDungeon, guildCounts, lists = {}, {}, {}, {}
@@ -51,10 +52,75 @@ table.sort(ns.dungeons, function(a, b)
     return a.name < b.name
 end)
 
+-- Each palette supplies the window, panel, navigation accent and wishlist accent.
+local function rgb(hex)
+    return { tonumber(hex:sub(1, 2), 16) / 255, tonumber(hex:sub(3, 4), 16) / 255, tonumber(hex:sub(5, 6), 16) / 255 }
+end
+
+local function mix(a, b, amount)
+    local result = {}
+    for i = 1, 3 do result[i] = a[i] + (b[i] - a[i]) * amount end
+    return result
+end
+
+local function palette(name, baseHex, panelHex, accentHex, needHex)
+    local base, surface, highlight, need = rgb(baseHex), rgb(panelHex), rgb(accentHex), rgb(needHex)
+    return { name = name, [canvas] = base, [panel] = surface, [accent] = highlight, [seaGlass] = need,
+        [ink] = mix(base, surface, .5), [stripe] = mix(base, surface, .78),
+        [border] = mix(surface, highlight, .24), [raised] = mix(surface, highlight, .10),
+        [selected] = mix(surface, highlight, .22), [tracked] = mix(surface, need, .13) }
+end
+
+local themes = {
+    palette("Graphite", "191B20", "272B32", "AEC2DA", "ACD3CE"),
+    palette("Midnight", "101621", "1B2738", "91B9EB", "8ED0CB"),
+    palette("Storm Peaks", "182027", "283641", "B3D2E6", "A8DAD0"),
+    palette("Nordrassil", "121C19", "21342A", "A4CAA2", "D0D7A5"),
+    palette("Dreamgrove", "1C2017", "303725", "BCCE95", "A6D1B6"),
+    palette("Moonwell", "111F23", "1D343B", "88CCD1", "B5D5AD"),
+    palette("Dalaran", "201925", "322739", "C4ADE4", "DCB2C9"),
+    palette("Nightborne", "17182B", "282940", "A4A9EE", "B5CDE1"),
+    palette("Duskwood", "1E1B23", "302B36", "B9B0C9", "A3C5B9"),
+    palette("Blackforge", "211A18", "382B27", "D8AC92", "D2BD94"),
+    palette("Sandstone", "211F1A", "363229", "D3C39F", "B2C6A5"),
+    palette("Briar Rose", "241A20", "382931", "D6A6B8", "C7B9D9"),
+}
+local function currentTheme()
+    for _, theme in ipairs(themes) do
+        if theme.name == ns.options.theme then return theme end
+    end
+    return themes[1]
+end
+
+local surfaces, themedWidgets = {}, {}
+for role in pairs(themes[1]) do
+    if type(role) == "table" then surfaces[role] = {} end
+end
+
+local function bindColor(widget, method, role)
+    widget[method](widget, unpack(role))
+    if surfaces[role] then
+        themedWidgets[#themedWidgets + 1] = { widget, method, role }
+    end
+end
+
+local function applyTheme()
+    local theme = currentTheme()
+    for role, textures in pairs(surfaces) do
+        role[1], role[2], role[3] = unpack(theme[role])
+        for _, tex in ipairs(textures) do tex:SetColorTexture(unpack(role)) end
+    end
+    for _, binding in ipairs(themedWidgets) do
+        local widget, method, role = unpack(binding)
+        widget[method](widget, unpack(role))
+    end
+end
+
 local function solid(parent, color, layer)
     local tex = parent:CreateTexture(nil, layer or "BACKGROUND")
     tex:SetColorTexture(unpack(color))
     tex:SetAllPoints()
+    if surfaces[color] then table.insert(surfaces[color], tex) end
     return tex
 end
 
@@ -72,7 +138,7 @@ local function label(parent, font, x, y, width, color)
     t:SetWidth(width)
     t:SetJustifyH("LEFT")
     t:SetWordWrap(false)
-    t:SetTextColor(unpack(color or primary))
+    bindColor(t, "SetTextColor", color or primary)
     return t
 end
 
@@ -121,8 +187,14 @@ local function field(parent, hint, x, y, w, callback)
     e:SetTextColor(unpack(primary))
     e:SetAutoFocus(false)
     e:SetMaxLetters(70)
-    e:SetTextInsets(9, 9, 0, 0)
-    e.hint = label(e, "GameFontHighlightSmall", 9, 8, w - 18, muted)
+    local glass = e:CreateTexture(nil, "ARTWORK")
+    glass:SetSize(14, 14)
+    glass:SetPoint("LEFT", 7, 0)
+    glass:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
+    glass:SetDesaturated(true)
+    glass:SetVertexColor(unpack(muted))
+    e:SetTextInsets(26, 8, 0, 0)
+    e.hint = label(e, "GameFontHighlightSmall", 26, 8, w - 34, muted)
     e.hint:SetText(hint)
     local focusLine = box(holder, 0, 26, w, 2, accent)
     focusLine:Hide()
@@ -154,7 +226,7 @@ local function list(parent, x, y, w, step, visible, makeRow, paintRow, capacity)
     scroll:SetThumbTexture(paper)
     local thumb = scroll:GetThumbTexture()
     thumb:SetSize(7, 29)
-    thumb:SetVertexColor(.37, .40, .45)
+    bindColor(thumb, "SetVertexColor", border)
     function f:Paint()
         for i, row in ipairs(self.rows) do
             local datum = i <= visible and self.data[self.offset + i] or nil
@@ -419,6 +491,17 @@ end
 
 local function render(reset)
     if not ready or not frame:IsShown() then return end
+    local activeTab = activePage or mode
+    for name, tab in pairs(tabs) do
+        tab.fill:SetColorTexture(unpack(name == activeTab and selected or canvas))
+        tab.caption:SetTextColor(unpack(name == activeTab and primary or muted))
+        tab.line:SetShown(name == activeTab)
+    end
+    if activePage then
+        local page = pages[activePage]
+        if page and page.Refresh then page:Refresh(reset) end
+        return
+    end
     if reset then rosterView = nil end
     local rows, preferred, previous, selectedIndex = {}, nil, current, 1
     indexNeeds(searchField():GetText():lower())
@@ -455,12 +538,6 @@ local function render(reset)
                 end
             end
         end
-    end
-    local activeTab = guide:IsShown() and "Help" or mode
-    for name, tab in pairs(tabs) do
-        tab.fill:SetColorTexture(unpack(name == activeTab and selected or ink))
-        tab.caption:SetTextColor(unpack(name == activeTab and primary or muted))
-        tab.line:SetShown(name == activeTab)
     end
     footer:SetText(ns.guildName and ("Shared with In Dire Need users in " .. ns.guildName) or "Join a guild to share your wishlist.")
 end
@@ -545,15 +622,19 @@ end
 
 local savedQueries = {}
 local function switch(name)
-    local showHelp = name == "Help"
-    guide:SetShown(showHelp)
-    workspace:SetShown(not showHelp)
-    if showHelp then
+    if activePage then pages[activePage]:Hide() end
+    activePage = nil
+    if name == "Help" or makePage[name] then
+        activePage = name
+        if not pages[name] then pages[name] = name == "Help" and guide or makePage[name]() end
+        workspace:Hide()
         searchField():ClearFocus()
         dungeonSearch:ClearFocus()
+        pages[name]:Show()
         render(false)
         return
     end
+    workspace:Show()
     if name == mode then render(false) return end
     if current and (name ~= "Guild needs" or not selectedDungeon[name]) then selectedDungeon[name] = current.name end
     searchField():ClearFocus()
@@ -581,9 +662,9 @@ local function makeDungeon(parent, w, h)
     local b = button(parent, "", 0, 0, w, h - 1, function(self) selectDungeon(self.entry) end)
     b.members = button(b, "", w - 93, 18, 87, 19, function() selectDungeon(b.entry, true) end)
     b:ClearAllPoints()
-    b.art = icon(b, 27, 7, 6)
-    b.name = label(b, "GameFontHighlightSmall", 41, 5, w - 44)
-    b.meta = label(b, "GameFontHighlightSmall", 41, 22, 75, muted)
+    b.art = icon(b, 29, 7, 5)
+    b.name = label(b, "GameFontHighlight", 43, 4, w - 47)
+    b.meta = label(b, "GameFontHighlightSmall", 43, 22, 75, muted)
     b.count = label(b, "GameFontHighlightSmall", 117, 22, w - 124, muted)
     b.count:SetJustifyH("RIGHT")
     b.marker = box(b, 0, 4, 2, h - 9, accent)
@@ -690,7 +771,7 @@ local function makeLootFilters(body)
         tick:SetAllPoints(base)
         tick:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
         tick:SetDesaturated(true)
-        tick:SetVertexColor(unpack(accent))
+        bindColor(tick, "SetVertexColor", accent)
         check:SetCheckedTexture(tick)
         label(check, "GameFontHighlightSmall", 24, 8, width - 24):SetText(name)
         check:SetScript("OnClick", function(self)
@@ -753,8 +834,8 @@ local function openGear(id)
         card:SetPoint("CENTER")
         card:EnableMouse(true)
         card:SetBackdrop({ bgFile = paper, edgeFile = paper, edgeSize = 1 })
-        card:SetBackdropColor(unpack(panel))
-        card:SetBackdropBorderColor(unpack(border))
+        bindColor(card, "SetBackdropColor", panel)
+        bindColor(card, "SetBackdropBorderColor", border)
         local itemHeader = CreateFrame("Button", nil, card)
         itemHeader:SetPoint("TOPLEFT", 16, -12)
         itemHeader:SetSize(332, 48)
@@ -832,6 +913,9 @@ local function makeLoot(parent, w, h)
     row:SetSize(w, h - 1)
     row:EnableMouse(true)
     row.fill = solid(row, ink)
+    row:SetHighlightTexture(paper)
+    row:GetHighlightTexture():SetVertexColor(unpack(hover))
+    row.sectionLine = box(row, 0, 8, 2, h - 17, accent)
     row.trackedMark = box(row, 0, 3, 3, h - 7, seaGlass)
     row.art = icon(row, 29, 8, 4)
     row.name = label(row, "GameFontHighlight", 45, 4, w - 238)
@@ -902,6 +986,7 @@ local function paintLoot(row, e, index)
     row.name:SetShown(isItem)
     row.meta:SetShown(isItem)
     row.heading:SetShown(not isItem)
+    row.sectionLine:SetShown(not isItem and not e.who)
     row.whisper:SetShown(e.who ~= nil and e.who ~= ns.me and ns.Presence(e.who) == "Online")
     local editable = isItem and mode ~= "Guild needs"
     local item = isItem and ns.items[e.id]
@@ -946,6 +1031,193 @@ local function fit()
     frame:SetScale(math.min(1, (UIParent:GetWidth() - 16) / W, (UIParent:GetHeight() - 16) / H))
 end
 
+makePage.Members = function()
+    local page = box(frame, 14, 102, 878, 447, canvas)
+    local rail = box(page, 0, 0, 237, 447, panel)
+    local pane = box(page, 246, 0, 632, 447, panel)
+    local chosen, previous
+    local search = field(rail, "Find a guild member", 6, 7, 225, function() page:Refresh(true) end)
+    page:SetScript("OnHide", function() search:ClearFocus() end)
+    local heading = label(pane, "GameFontNormalLarge", 14, 12, 600)
+    local meta = label(pane, "GameFontHighlightSmall", 15, 37, 590, muted)
+    local emptyText = label(pane, "GameFontHighlight", 15, 90, 600, muted)
+    local function makeMember(parent, width, height)
+        local row = button(parent, "", 0, 0, width, height - 1, function(self)
+            chosen = self.entry
+            page:Refresh(false)
+        end)
+        row:ClearAllPoints()
+        row.name = label(row, "GameFontHighlight", 10, 4, width - 18)
+        row.status = label(row, "GameFontHighlightSmall", 10, 21, width - 18, muted)
+        return row
+    end
+    local directory = list(rail, 0, 45, 237, 39, 10, makeMember, function(row, who)
+        row.fill:SetColorTexture(unpack(who == chosen and selected or ink))
+        row.name:SetText(who)
+        row.status:SetText(ns.Presence(who))
+    end)
+    local function makeDrop(parent, width, height)
+        local row = CreateFrame("Button", nil, parent)
+        row:SetSize(width, height - 1)
+        row.fill = solid(row, ink)
+        row.art = icon(row, 28, 7, 4)
+        row.name = label(row, "GameFontHighlight", 44, 3, width - 242)
+        row.source = label(row, "GameFontHighlightSmall", 44, 20, width - 233, muted)
+        row.priority = label(row, "GameFontHighlightSmall", width - 206, 12, 196, seaGlass)
+        row.priority:SetJustifyH("RIGHT")
+        row.section = label(row, "GameFontNormal", 10, 10, width - 20)
+        row:SetScript("OnEnter", itemTip)
+        row:SetScript("OnLeave", GameTooltip_Hide)
+        row:SetScript("OnClick", function(self, mouse) linkItemToChat(self.entry and self.entry.id, mouse) end)
+        return row
+    end
+    local drops = list(pane, 4, 66, 624, 37, 10, makeDrop, function(row, e, index)
+        row.fill:SetColorTexture(unpack(e.id and (index % 2 == 0 and ink or stripe) or raised))
+        row.art:SetShown(e.id ~= nil)
+        row.section:SetText(e.header or "")
+        row.name:SetText(e.id and ns.items[e.id][1] or "")
+        row.source:SetText(e.source or "")
+        row.priority:SetText(e.id and summary(e.intent, e.id) or "")
+        if e.id then
+            row.art:SetTexture(itemIcon(e.id))
+            row.name:SetTextColor(itemColor(e.id))
+        end
+    end)
+    function page:Refresh(reset)
+        local names, keep = {}, false
+        local query = search:GetText():lower()
+        for _, who in ipairs(ns.MemberNames(lists)) do
+            if matches(who, query) then
+                names[#names + 1] = who
+                if who == chosen then keep = true end
+            end
+        end
+        if not keep then chosen = names[1] end
+        directory:SetRows(names, reset)
+        local needs = chosen and lists[chosen]
+        local byDungeon, rows, count, groups = {}, {}, 0, 0
+        for id, code in pairs(needs or {}) do
+            local intent = ns.Intent(id, code)
+            if intent and sources[id] then
+                count = count + 1
+                for _, d in ipairs(sources[id]) do
+                    byDungeon[d] = byDungeon[d] or {}
+                    table.insert(byDungeon[d], { id = id, intent = intent, source = table.concat(d.ids[id], ", ") })
+                end
+            end
+        end
+        for _, d in ipairs(ns.dungeons) do
+            local items = byDungeon[d]
+            if items then
+                groups = groups + 1
+                rows[#rows + 1] = { header = d.name }
+                table.sort(items, function(a, b)
+                    if a.intent.weight ~= b.intent.weight then return a.intent.weight > b.intent.weight end
+                    return ns.items[a.id][1] < ns.items[b.id][1]
+                end)
+                for _, e in ipairs(items) do rows[#rows + 1] = e end
+            end
+        end
+        heading:SetText(chosen or "Members")
+        meta:SetText(chosen and (ns.Presence(chosen) .. "   " .. plural(count, "item", "items") .. " in " .. plural(groups, "dungeon", "dungeons")) or "")
+        drops:SetRows(rows, reset or chosen ~= previous)
+        previous = chosen
+        emptyText:SetShown(count == 0)
+        if not ns.guildKey then emptyText:SetText("Join a guild to browse member wishlists.")
+        elseif not chosen then emptyText:SetText("No guild members match your search.")
+        elseif not needs then emptyText:SetText("This member has not shared a wishlist yet.")
+        else emptyText:SetText("This wishlist is empty.") end
+    end
+    page.drops = drops
+    return page
+end
+
+-- Keep the canvas, panels and strokes on distinct draw sublevels.
+local function drawThemePreview(tile, theme)
+    local function rect(depth, left, top, width, height, color)
+        local texture = tile:CreateTexture(nil, "ARTWORK", nil, depth)
+        texture:SetPoint("TOPLEFT", left, -top)
+        texture:SetSize(width, height)
+        texture:SetColorTexture(unpack(color))
+    end
+    rect(0, 2, 2, 154, 44, theme[canvas])
+    rect(1, 8, 8, 37, 32, theme[panel])
+    rect(2, 8, 11, 2, 10, theme[accent])
+    rect(2, 15, 15, 23, 3, theme[accent])
+    rect(2, 15, 32, 18, 3, mix(theme[panel], theme[accent], .55))
+
+    local function row(top, background, stroke)
+        rect(1, 49, top, 101, 14, background)
+        rect(2, 55, top + 5, 60, 3, stroke)
+    end
+    row(8, theme[raised], theme[accent])
+    row(26, theme[tracked], theme[seaGlass])
+end
+
+makePage.Settings = function()
+    local page = box(frame, 14, 102, 878, 447, canvas)
+    local appearance = box(page, 0, 0, 526, 447, panel)
+    local preferences = box(page, 536, 0, 342, 447, panel)
+    label(appearance, "GameFontNormalLarge", 18, 19, 488):SetText("Appearance")
+    label(appearance, "GameFontHighlightSmall", 18, 48, 488, muted):SetText("Choose a palette for all your characters.")
+    local tiles, controls = {}, {}
+    for i, theme in ipairs(themes) do
+        local x = 18 + ((i - 1) % 3) * 166
+        local y = 81 + math.floor((i - 1) / 3) * 85
+        local tile = button(appearance, theme.name, x, y, 158, 75, function()
+            ns.options.theme = theme.name
+            applyTheme()
+            render(false)
+        end)
+        tile.caption:ClearAllPoints()
+        tile.caption:SetPoint("BOTTOMLEFT", 10, 8)
+        drawThemePreview(tile, theme)
+        tile.mark = icon(tile, 17, 133, 53)
+        tile.mark:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+        tile.mark:SetDesaturated(true)
+        tiles[i] = tile
+    end
+    label(preferences, "GameFontNormalLarge", 17, 19, 305):SetText("Preferences")
+    label(preferences, "GameFontHighlightSmall", 17, 48, 305, muted):SetText("Chat and minimap")
+    local function option(y, key, title, description)
+        box(preferences, 17, y - 14, 308, 1, border)
+        label(preferences, "GameFontHighlight", 17, y + 5, 235):SetText(title)
+        local copy = label(preferences, "GameFontHighlightSmall", 17, y + 34, 292, muted)
+        copy:SetWordWrap(true)
+        copy:SetText(description)
+        controls[key] = button(preferences, "", 267, y, 58, 26, function()
+            ns.options[key] = ns.options[key] == false
+            if key == "minimap" and InDireNeedMinimapButton then
+                InDireNeedMinimapButton:SetShown(ns.options[key])
+            end
+            render(false)
+        end)
+    end
+    option(99, "guildLoot", "Guild loot notifications", "Show a chat message when a guildmate receives a tracked item.")
+    option(199, "personalLoot", "Personal loot confirmations", "Show a chat message when a drop comes off your wishlist.")
+    option(299, "minimap", "Minimap button", "Show the pennant on your minimap. /dn opens the board.")
+    box(preferences, 17, 377, 308, 1, border)
+    local version = label(preferences, "GameFontHighlight", 17, 390, 308)
+    local update = label(preferences, "GameFontHighlightSmall", 17, 413, 308, muted)
+    function page:Refresh()
+        version:SetText("Installed version  " .. (ns.version or "Unknown"))
+        update:SetText(ns.newerVersion and ("Newer guild version: " .. ns.newerVersion) or "Checks versions shared by guildmates.")
+        local chosen = currentTheme()
+        for i, tile in ipairs(tiles) do
+            local active = themes[i] == chosen
+            tile.fill:SetColorTexture(unpack(active and selected or ink))
+            tile.mark:SetShown(active)
+            tile.caption:SetTextColor(unpack(active and primary or muted))
+        end
+        for key, control in pairs(controls) do
+            local on = ns.options[key] ~= false
+            control.caption:SetText(on and "On" or "Off")
+            control.fill:SetColorTexture(unpack(on and selected or ink))
+        end
+    end
+    return page
+end
+
 local function makeGuide()
     local page = box(frame, 14, 102, 878, 447, panel)
     label(page, "GameFontNormalLarge", 24, 22, 830):SetText("Using In Dire Need")
@@ -976,17 +1248,21 @@ local function makeNavigation()
     mark:SetTexture(emblem)
     label(mast, "GameFontNormalLarge", 60, 17, 420, primary):SetText("In Dire Need")
     button(mast, "Close", W - 72, 14, 54, 25, function() frame:Hide() end)
-    for i, name in ipairs({ "Dungeon loot", "My wishlist", "Guild needs" }) do
-        local tab = button(frame, name, 14 + (i - 1) * 125, 62, 120, 29, function() switch(name) end)
-        tab.line = box(tab, 0, 27, 120, 2, accent)
+    box(frame, 14, 93, W - 28, 1, border)
+    for i, name in ipairs({ "Dungeon loot", "My wishlist", "Guild needs", "Members", "Settings" }) do
+        local left = name == "Settings" and W - 176 or 14 + (i - 1) * 125
+        local width = name == "Settings" and 92 or 120
+        local tab = button(frame, name, left, 60, width, 33, function() switch(name) end)
+        tab.line = box(tab, 10, 31, width - 20, 2, accent)
         tabs[name] = tab
     end
-    local helpTab = button(frame, "Help", W - 78, 62, 64, 29, function() switch("Help") end)
-    helpTab.line = box(helpTab, 0, 27, 64, 2, accent)
+    local helpTab = button(frame, "Help", W - 78, 60, 64, 33, function() switch("Help") end)
+    helpTab.line = box(helpTab, 10, 31, 44, 2, accent)
     tabs.Help = helpTab
 end
 
 local function makeDetailHeader()
+    box(body, 10, 58, 612, 1, border)
     crest = icon(body, 44, 12, 10)
     title = label(body, "GameFontNormalLarge", 68, 11, 550, primary)
     subtitle = label(body, "GameFontHighlightSmall", 69, 37, 333, muted)
@@ -1009,9 +1285,10 @@ local function build()
     frame:EnableMouse(true)
     frame:SetClampedToScreen(true)
     frame:SetBackdrop({ bgFile = paper, edgeFile = paper, edgeSize = 1 })
-    frame:SetBackdropColor(unpack(canvas))
-    frame:SetBackdropBorderColor(unpack(border))
+    bindColor(frame, "SetBackdropColor", canvas)
+    bindColor(frame, "SetBackdropBorderColor", border)
     table.insert(UISpecialFrames, "InDireNeedBoard")
+    applyTheme()
     makeNavigation()
     guide = makeGuide()
     workspace = CreateFrame("Frame", nil, frame)
@@ -1038,6 +1315,11 @@ local function build()
             if row.entry and row.entry.id == id then
                 row.name:SetTextColor(itemColor(id))
                 if GameTooltip:IsOwned(row) then itemTip(row) end
+            end
+        end
+        if activePage == "Members" then
+            for _, row in ipairs(pages.Members.drops.rows) do
+                if row.entry and row.entry.id == id then row.name:SetTextColor(itemColor(id)) end
             end
         end
         if editor and editor:IsShown() and editor.id == id then editor.name:SetTextColor(itemColor(id)) end
@@ -1119,4 +1401,5 @@ function ns.InitMinimap()
     help(launcher, "In Dire Need", "Click to open or close. Drag to move around the minimap.")
     Minimap:HookScript("OnSizeChanged", placeLauncher)
     placeLauncher()
+    launcher:SetShown(ns.options.minimap ~= false)
 end

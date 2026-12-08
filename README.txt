@@ -21,6 +21,16 @@ see names and priorities. Click a dungeon member count for the full roster. Clic
 Use My wishlist to search across dungeons and update priorities. Receiving a
 tracked drop clears it from your wishlist and confirms its removal in chat.
 
+In Members, search for a guildmate to see their wishlist grouped by dungeon.
+Settings controls the board palette, minimap button and personal or guild
+loot messages. Guild loot messages arrive while online when a guildmate
+using this feature receives a tracked item.
+
+Settings shows your installed version and any newer version reported by a
+guildmate running a published release. Development checkouts keep syncing
+wishlists without advertising a version. You get one alert per newer release. Find
+the latest release at https://github.com/Balbi/InDireNeed/releases/latest.
+
 Compatibility and credits
 For WoW Forever, interface 16001. The addon includes its own loot catalog.
 Dungeon, encounter and item data comes from Exehn's DungeonJournal 2.1.3.

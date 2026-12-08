@@ -39,9 +39,16 @@ jobs:
           fi
           packaged_version=$(sed -n 's/^## Version: *//p' InDireNeed.toc | tr -d '\r')
           [[ "$packaged_version" == "$version" ]]
-          git archive --format=zip --prefix=InDireNeed/ --output="$archive" HEAD
+          stage=$(mktemp -d)
+          git archive --format=tar --prefix=InDireNeed/ HEAD | tar -xf - -C "$stage"
+          # Only the release asset advertises its version to guildmates.
+          toc="$stage/InDireNeed/InDireNeed.toc"
+          awk -v version="$version" '/^## X-Published-Version:/ {next} {print} /^## Version:/ {print "## X-Published-Version: " version}' "$toc" > "$toc.tmp"
+          mv "$toc.tmp" "$toc"
+          archive_path="$PWD/$archive"
+          (cd "$stage" && zip -qr "$archive_path" InDireNeed)
           unzip -tq "$archive"
-          unzip -p "$archive" InDireNeed/InDireNeed.toc >/dev/null
+          unzip -p "$archive" InDireNeed/InDireNeed.toc | grep -Fx "## X-Published-Version: $version"
 
           if [[ -z "${release:-}" ]]; then
             gh release create "$tag" --target "$(git rev-parse HEAD)" --draft \

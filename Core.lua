@@ -1,6 +1,7 @@
 local addon, ns = ...
 local PREFIX = "BalbiDireNeed1"
 local pending, outgoing = {}, {}
+local receipts, lastReceipt = {}, {}
 local members, rosterKnown = {}, false
 local db, realm, scheduled, lastReply, missedMessages
 -- Catalog slots are available even before the client caches an item's tooltip.
@@ -66,6 +67,29 @@ end
 
 local function refresh()
     if ns.Refresh then ns.Refresh() end
+end
+
+local announceVersion, releaseVersion
+local function versionParts(version)
+    if type(version) ~= "string" or #version > 24 then return end
+    local major, minor, patch = version:match("^(%d+)%.(%d+)%.(%d+)$")
+    if major then return { tonumber(major), tonumber(minor), tonumber(patch) } end
+end
+
+local function isNewer(version, baseline)
+    local candidate, installed = versionParts(version), versionParts(baseline)
+    if not candidate or not installed then return false end
+    for i = 1, 3 do
+        if candidate[i] ~= installed[i] then return candidate[i] > installed[i] end
+    end
+    return false
+end
+
+local function checkPeerVersion(version)
+    if not isNewer(version, ns.newerVersion or ns.version) then return end
+    ns.newerVersion, db.latestSeenRelease = version, version
+    ChatFrameUtil.DisplaySystemMessageInPrimary(("In Dire Need: A guildmate is running v%s. You have v%s. Downloads: github.com/Balbi/InDireNeed/releases"):format(version, ns.version))
+    refresh()
 end
 
 -- Forever identifies a player by "First Surname". Chat and the roster can
@@ -165,6 +189,22 @@ function ns.Lists()
     return result
 end
 
+function ns.MemberNames(shared)
+    local names = {}
+    if ns.guildKey then
+        for who in pairs(shared) do names[#names + 1] = who end
+        for who in pairs(members) do
+            if not shared[who] then names[#names + 1] = who end
+        end
+    end
+    table.sort(names, function(a, b)
+        local aNeeds, bNeeds = next(shared[a] or {}) ~= nil, next(shared[b] or {}) ~= nil
+        if aNeeds ~= bNeeds then return aNeeds end
+        return a < b
+    end)
+    return names
+end
+
 function ns.Presence(who)
     if who == ns.me then return "You" end
     if members[who] == true then return "Online" end
@@ -195,6 +235,8 @@ local function updateGuild()
     local key, guild = guildKey()
     if key == ns.guildKey then return end
     pending, outgoing, members = {}, {}, {}
+    receipts, lastReceipt = {}, {}
+    announceVersion = key ~= nil
     rosterKnown, scheduled, lastReply = false, nil, nil
     ns.guildKey, ns.guildName, ns.guildCache = key, guild, nil
     if key then
@@ -259,6 +301,10 @@ local function encode()
     table.sort(ids)
     local queue = {}
     if outgoing[1] == "Q" then queue[1] = "Q" end
+    if announceVersion and releaseVersion then
+        queue[#queue + 1] = "R/" .. releaseVersion
+        announceVersion = false
+    end
     local function appendSnapshot(kind)
         local chunks, part = {}, ""
         for _, id in ipairs(ids) do
@@ -291,7 +337,23 @@ end
 
 local function receive(message, sender)
     if not ns.guildCache or sender == ns.me then return end
+    if message:sub(1, 2) == "R/" then
+        if not rosterKnown or members[sender] ~= nil then checkPeerVersion(message:sub(3)) end
+        return
+    end
+    local serial, item = message:match("^L/(%d+)/(%d+)$")
+    if serial then
+        local revision, id = tonumber(serial), tonumber(item)
+        if #serial > 11 or not ns.items[id] or (rosterKnown and members[sender] == nil)
+            or revision <= (lastReceipt[sender] or 0) then return end
+        lastReceipt[sender] = revision
+        if ns.options.guildLoot ~= false then
+            ChatFrameUtil.DisplaySystemMessageInPrimary(("In Dire Need: %s received [%s] from their wishlist."):format(sender, ns.items[id][1]))
+        end
+        return
+    end
     if message == "Q" then
+        announceVersion = true
         -- Coalesce login bursts while guaranteeing a response after the latest query.
         local delay = lastReply and math.max(1, lastReply + 8 - GetTime()) or 1
         queueSnapshot(delay + math.random())
@@ -349,21 +411,23 @@ local function pump()
         if ns.guildKey then
             -- Request any edits made while our client could not receive guild traffic.
             outgoing = { "Q" }
+            announceVersion = true
             queueSnapshot(1 + math.random())
             readRoster()
         end
     end
-    if not ns.guildKey or (not scheduled and not outgoing[1]) then return end
+    if not ns.guildKey or (not scheduled and not outgoing[1] and not receipts[1]) then return end
     if guildKey() ~= ns.guildKey then updateGuild() return end
     if scheduled and GetTime() >= scheduled and (not outgoing[1] or outgoing[1] == "Q") then
         scheduled = nil
         encode()
     end
-    if not outgoing[1] then return end
-    local result = C_ChatInfo.SendAddonMessage(PREFIX, outgoing[1], "GUILD")
+    local queue = receipts[1] and receipts or outgoing
+    if not queue[1] then return end
+    local result = C_ChatInfo.SendAddonMessage(PREFIX, queue[1], "GUILD")
     local codes = Enum and Enum.SendAddonMessageResult
     if codes and result ~= nil and (result == codes.AddonMessageThrottle or result == codes.ChannelThrottle or result == codes.AddOnMessageLockdown) then return end
-    table.remove(outgoing, 1)
+    table.remove(queue, 1)
 end
 
 local function initializePlayer()
@@ -405,7 +469,10 @@ local function receivedLoot(message)
         local id = tonumber(link and link:match("|Hitem:(%d+)"))
         if id and ns.mine[id] then
             ns.SetNeed(id, nil)
-            ChatFrameUtil.DisplaySystemMessageInPrimary("In Dire Need: You received " .. link .. ". Removed from your wishlist.")
+            if ns.guildKey then receipts[#receipts + 1] = ("L/%d/%d"):format(ns.character.rev, id) end
+            if ns.options.personalLoot ~= false then
+                ChatFrameUtil.DisplaySystemMessageInPrimary("In Dire Need: You received " .. link .. ". Removed from your wishlist.")
+            end
             return
         end
     end
@@ -422,6 +489,13 @@ events:SetScript("OnEvent", function(_, event, arg, msg, channel, sender)
     if event == "ADDON_LOADED" and arg == addon then
         InDireNeedDB = InDireNeedDB or { characters = {}, guilds = {} }
         db = InDireNeedDB
+        db.options = db.options or {}
+        ns.options = db.options
+        local metadata = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
+        ns.version = metadata and metadata(addon, "Version")
+        local stamp = metadata and metadata(addon, "X-Published-Version")
+        if versionParts(stamp) and stamp == ns.version then releaseVersion = stamp end
+        if isNewer(db.latestSeenRelease, ns.version) then ns.newerVersion = db.latestSeenRelease end
     elseif event == "PLAYER_LOGIN" then
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
         initializePlayer()
