@@ -1,10 +1,6 @@
 name: Release addon
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - InDireNeed.toc
   workflow_dispatch:
 
 permissions:
