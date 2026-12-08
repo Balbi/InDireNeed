@@ -27,7 +27,7 @@ jobs:
             exit 1
           fi
           tag="v$version"
-          archive="InDireNeed-$version.zip"
+          archive="InDireNeed-${version}-forever.zip"
 
           if release=$(gh release view "$tag" --json isDraft,assets); then
             if jq -e --arg name "$archive" '.isDraft == false and any(.assets[]; .name == $name)' <<< "$release" >/dev/null; then
