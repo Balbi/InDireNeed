@@ -624,6 +624,17 @@ local function itemColor(id)
     return c.r, c.g, c.b
 end
 
+local function linkItemToChat(id, mouseButton)
+    if not id or mouseButton ~= "LeftButton" or not IsModifiedClick("CHATLINK") then return end
+    local _, link = C_Item.GetItemInfo(id)
+    if not link then
+        local r, g, b = itemColor(id)
+        link = ("|cff%02x%02x%02x|Hitem:%d|h[%s]|h|r"):format(
+            math.floor(r * 255 + .5), math.floor(g * 255 + .5), math.floor(b * 255 + .5), id, ns.items[id][1])
+    end
+    ChatFrameUtil.InsertLink(link)
+end
+
 local function itemTip(row)
     local e = row.entry
     if not e or not e.id then return end
@@ -744,6 +755,10 @@ local function openGear(id)
         card:SetBackdrop({ bgFile = paper, edgeFile = paper, edgeSize = 1 })
         card:SetBackdropColor(unpack(panel))
         card:SetBackdropBorderColor(unpack(border))
+        local itemHeader = CreateFrame("Button", nil, card)
+        itemHeader:SetPoint("TOPLEFT", 16, -12)
+        itemHeader:SetSize(332, 48)
+        itemHeader:SetScript("OnClick", function(_, mouseButton) linkItemToChat(editor.id, mouseButton) end)
         editor.art = icon(card, 36, 16, 14)
         editor.name = label(card, "GameFontNormalLarge", 64, 14, 284)
         editor.slot = label(card, "GameFontHighlightSmall", 65, 39, 318, muted)
@@ -812,7 +827,8 @@ local function showMembersTip(area)
 end
 
 local function makeLoot(parent, w, h)
-    local row = CreateFrame("Frame", nil, parent)
+    local row = CreateFrame("Button", nil, parent)
+    row:SetScript("OnClick", function(self, mouseButton) linkItemToChat(self.entry and self.entry.id, mouseButton) end)
     row:SetSize(w, h - 1)
     row:EnableMouse(true)
     row.fill = solid(row, ink)
@@ -939,7 +955,7 @@ local function makeGuide()
         description:SetWordWrap(true)
         description:SetText(copy)
     end
-    section(70, "Find a drop", "Choose a dungeon in Dungeon loot. Drops are grouped by boss. Search by name or slot, or check an item type to narrow the list.")
+    section(70, "Find a drop", "Choose a dungeon in Dungeon loot. Drops are grouped by boss. Search by name or slot, or check an item type. With chat open, Shift-click an item name or icon to link it.")
     section(134, "Track equipment", "Click Track gear. Choose BiS (Best in Slot), Upgrade or Want for Main Spec, Off Spec or both. Click a selected priority again to clear it. Vanity tracks appearance and clears both spec choices.")
     section(213, "Track other drops", "Need a drop for a quest or recipe? Mark it Need. Use Want for an optional pickup. Click the same choice again to take it off your list.")
     section(277, "Edit your wishlist", "In My wishlist, search or filter to find a drop across dungeons. Click its priority to edit it. When you receive a tracked item, it leaves your list and a message appears in chat.")
