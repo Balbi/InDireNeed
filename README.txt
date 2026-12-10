@@ -41,7 +41,9 @@ Open Raid loot for level 60 raid drops. Tracked raid items also appear in My
 wishlist, Guild needs and Members. Boss assignments are community reports;
 a dated item listing alone does not establish a drop location.
 
-Forever launch raid sources (December 9, 2026)
+Forever launch raid sources (checked December 10, 2026)
 https://wowtbc.gg/warcraftforever/loot-tables/raids/onyxia-s-lair/
 https://wowtbc.gg/warcraftforever/loot-tables/raids/hyjal-summit/
 https://wowtbc.gg/warcraftforever/loot-tables/raids/barrow-deeps/
+Barrow Deeps progression shards and their bosses:
+https://umbralmarket.com/forever/guides/barrow-deeps
