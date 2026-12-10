@@ -34,3 +34,14 @@ the latest release at https://github.com/Balbi/InDireNeed/releases/latest.
 Compatibility and credits
 For WoW Forever, interface 16001. The addon includes its own loot catalog.
 Dungeon, encounter and item data comes from Exehn's DungeonJournal 2.1.3.
+
+
+Raid loot
+Open Raid loot for level 60 raid drops. Tracked raid items also appear in My
+wishlist, Guild needs and Members. Boss assignments are community reports;
+a dated item listing alone does not establish a drop location.
+
+Forever launch raid sources (December 9, 2026)
+https://wowtbc.gg/warcraftforever/loot-tables/raids/onyxia-s-lair/
+https://wowtbc.gg/warcraftforever/loot-tables/raids/hyjal-summit/
+https://wowtbc.gg/warcraftforever/loot-tables/raids/barrow-deeps/
