@@ -2,7 +2,7 @@
 ## Title: In Dire Need
 ## Category: Balbi
 ## Author: Balbi
-## Version: 1.9.1
+## Version: 1.10.0
 ## Notes: Track dungeon and raid drops and see which guildmates need them. Open with /dn.
 ## IconTexture: Interface\AddOns\InDireNeed\Media\Standard
 ## AddonCompartmentFunc: InDireNeed_Toggle

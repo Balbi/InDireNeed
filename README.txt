@@ -15,6 +15,11 @@ Type /dn or click the pennant on the minimap. In Dungeon loot, pick a dungeon
 and find your item. For gear, click Track gear and set a priority for either
 or both specs. For quest items and other drops, choose Need or Want.
 
+In Tier Gear, pick a class from the dropdown and select a set. Tier badges
+identify dungeon sets, quest upgrades and raid sets. Each piece lists its
+drop source or upgrade quest. Hover for the full source list. The owned count
+includes banked gear. Click Track gear to share a priority with your guild.
+
 In Guild needs, choose Online only to see where your guildmates still need
 loot. Drops are grouped by boss. Hover over a drop's player name or count to
 see names and priorities. Click a dungeon member count for the full roster. Click Whisper beside an online guildmate to plan a run.

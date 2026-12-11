@@ -28,7 +28,16 @@ local lootBar, typeChecks, selectedTypes = nil, {}, {}
 local results, resultCounts = {}, {}
 local mode, current, ready = "Dungeon loot", nil, false
 local sources = {}
-for _, d in ipairs(ns.dungeons) do
+local groups = {}
+for _, d in ipairs(ns.dungeons) do groups[#groups + 1] = d end
+for _, d in ipairs(ns.tiers) do groups[#groups + 1] = d end
+-- Keep tokens with unconfirmed bosses accessible in personal and guild wishlists.
+groups[#groups + 1] = {
+    name = "Raid tokens", tier = "Tier 1", order = #ns.tiers + 1, levels = "60",
+    icon = "Interface\\Icons\\INV_Misc_QuestionMark",
+    bosses = { { "Drop location unconfirmed", 279034, 279035, 279036, 279037, 279038, 279039 } },
+}
+for _, d in ipairs(groups) do
     local low, high = d.levels:match("^(%d+)%D+(%d+)")
     d.minLevel = tonumber(low or d.levels:match("%d+")) or 0
     d.maxLevel = tonumber(high) or d.minLevel
@@ -38,19 +47,73 @@ for _, d in ipairs(ns.dungeons) do
             local id = boss[i]
             if not d.ids[id] then
                 d.ids[id], d.count = {}, d.count + 1
-                sources[id] = sources[id] or {}
-                table.insert(sources[id], d)
+                -- Keep known dungeon drops under their actual encounters in wishlists.
+                if not d.tier or not sources[id] then
+                    sources[id] = sources[id] or {}
+                    table.insert(sources[id], d)
+                end
             end
             table.insert(d.ids[id], boss[1])
         end
     end
 end
 
-table.sort(ns.dungeons, function(a, b)
+local classPicker, acquisition
+local tierClass = "Druid"
+local classes = { "Druid", "Hunter", "Mage", "Paladin", "Priest", "Rogue", "Shaman", "Warlock", "Warrior" }
+local tokenFamily = { Druid = "Warden", Hunter = "Warden", Mage = "Warden", Paladin = "Sentinel", Priest = "Sentinel", Rogue = "Sentinel", Shaman = "Harbinger", Warlock = "Harbinger", Warrior = "Harbinger" }
+local tokensByFamily = {
+    Warden = { Head = 279031, Shoulder = 279028, Chest = 279024, Hands = 279034, Legs = 279037, Feet = 279040 },
+    Sentinel = { Head = 279032, Shoulder = 279029, Chest = 279025, Hands = 279035, Legs = 279038, Feet = 279041 },
+    Harbinger = { Head = 279033, Shoulder = 279030, Chest = 279026, Hands = 279036, Legs = 279039, Feet = 279042 },
+}
+local tokenForReward = {}
+for _, set in ipairs(ns.tiers) do
+    if set.tier == "Tier 1" then
+        for id in pairs(set.ids) do
+            local slot = ns.items[id][2]:match("^[^,]+")
+            tokenForReward[id] = tokensByFamily[tokenFamily[set.class]][slot]
+        end
+    end
+end
+local upgradeQuest = {
+    Wrist = "An Earnest Proposition", Hands = "Just Compensation", Waist = "Just Compensation",
+    Shoulder = "Anthion's Parting Words", Feet = "Anthion's Parting Words", Legs = "Anthion's Parting Words",
+    Head = "Saving the Best for Last", Chest = "Saving the Best for Last",
+}
+local raidTokenSource = {
+    Head = "Onyxia (Onyxia's Lair)", Shoulder = "Kathris the Haunted (Hyjal Summit)",
+    Chest = "The Wild King (Hyjal Summit)", Feet = "Tracker Stillwind (Hyjal Summit)",
+}
+local function tierGuide(d)
+    if d.tier == "Tier 0" then return "Collect dungeon drops. The belt, bracers and gloves can also be traded or bought at auction." end
+    if d.tier == "Tier 0.5" then return "At level 58, bring your Tier 0 bracers to Deliana in Ironforge or Mokvar in Orgrimmar. Upgrade the remaining slots as their quests unlock." end
+    return "Take a corrupted " .. tokenFamily[d.class] .. " token to Loren Ravenlock near the summit of Mount Hyjal. Complete the quest for that slot."
+end
+
+local function pieceSource(d, id)
+    local slot = ns.items[id][2]:match("^[^,]+")
+    if d.tier == "Tier 0.5" then return upgradeQuest[slot] end
+    if d.tier == "Tier 1" then return raidTokenSource[slot] or "Token drop location unconfirmed" end
+    local locations = {}
+    for _, instance in ipairs(sources[id] or {}) do
+        if not instance.tier then
+            locations[#locations + 1] = table.concat(instance.ids[id], ", ") .. " (" .. instance.name .. ")"
+        end
+    end
+    return #locations > 0 and table.concat(locations, "\n") or "Dungeon drop"
+end
+local tierOrder = { ["Tier 0"] = 1, ["Tier 0.5"] = 2, ["Tier 1"] = 3 }
+local function groupOrder(a, b)
+    local ta, tb = tierOrder[a.tier] or 0, tierOrder[b.tier] or 0
+    if ta ~= tb then return ta < tb end
+    if a.tier and b.tier then return a.order < b.order end
     if a.minLevel ~= b.minLevel then return a.minLevel > b.minLevel end
     if a.maxLevel ~= b.maxLevel then return a.maxLevel > b.maxLevel end
     return a.name < b.name
-end)
+end
+table.sort(groups, groupOrder)
+table.sort(ns.dungeons, groupOrder)
 
 -- Each palette supplies the window, panel, navigation accent and wishlist accent.
 local function rgb(hex)
@@ -291,33 +354,42 @@ end
 
 local function lootRows(d, query)
     local rows, seen, count = {}, {}, 0
-    local allTypes = not next(selectedTypes)
+    local allTypes = d.tier or not next(selectedTypes)
+    local ownedTotal = 0
+    local getCount = C_Item.GetItemCount or GetItemCount
     for _, boss in ipairs(d.bosses) do
-        local found, bossMatch = false, matches(boss[1], query)
+        local header, ownedCount = nil, 0
+        local bossMatch = matches(boss[1], query)
         if d.raidSize and #boss == 1 and bossMatch and allTypes then
             rows[#rows + 1] = { header = boss[1], pendingLoot = true }
         end
         for i = 2, #boss do
             local id = boss[i]
             local item = ns.items[id]
+            local owned = d.tier and getCount and (getCount(id, true) or 0) > 0
+            if owned then ownedCount = ownedCount + 1 end
             if (allTypes or selectedTypes[item.category]) and (bossMatch or matches(item[1], query) or matches(item[2], query)) then
                 if not seen[id] then seen[id], count = true, count + 1 end
-                if not found then
-                    rows[#rows + 1] = { header = boss[1] }
-                    found = true
+                if not d.tier and not header then
+                    header = { header = boss[1] }
+                    rows[#rows + 1] = header
                 end
-                rows[#rows + 1] = { id = id, rank = ns.mine[id] }
+                rows[#rows + 1] = { id = id, rank = ns.mine[id], owned = owned, acquisition = d.tier and pieceSource(d, id) }
             end
         end
+        if d.tier then
+            ownedTotal = ownedTotal + ownedCount
+        end
     end
-    return rows, count
+    return rows, count, ownedTotal
 end
 
 local function browsingLoot()
-    return mode == "Dungeon loot" or mode == "Raid loot"
+    return mode == "Dungeon loot" or mode == "Raid loot" or mode == "Tier Gear"
 end
 
 local function hasFilters()
+    if mode == "Tier Gear" then return false end
     if browsingLoot() then return next(selectedTypes) ~= nil end
     return filters[mode] and next(filters[mode]) ~= nil
 end
@@ -443,12 +515,22 @@ local function renderDetail(reset)
         title:SetText(current.name)
         crest:SetTexture(current.icon)
         if browsingLoot() then
-            local count
-            rows, count = lootRows(current, query)
+            local count, owned
+            rows, count, owned = lootRows(current, query)
             local drops = plural(current.count, "drop", "drops")
             if count ~= current.count then drops = count .. " of " .. drops end
-            subtitle:SetText(current.raidSize and (current.raidSize .. "-player raid, " .. drops .. " reported") or ("Level " .. current.levels .. ", " .. drops))
-            interest:SetText(plural(guildCounts[current] or 0, "member interested", "members interested"))
+            if current.tier then
+                local tracked = 0
+                for id in pairs(current.ids) do
+                    if ns.mine[id] then tracked = tracked + 1 end
+                end
+                acquisition:SetText(tierGuide(current))
+                subtitle:SetText(owned .. " of " .. current.count .. " owned")
+                interest:SetText(plural(tracked, "piece tracked", "pieces tracked"))
+            else
+                subtitle:SetText(current.raidSize and (current.raidSize .. "-player raid, " .. drops .. " reported") or ("Level " .. current.levels .. ", " .. drops))
+                interest:SetText(plural(guildCounts[current] or 0, "member interested", "members interested"))
+            end
         elseif mode == "Guild needs" then
             if rosterView and rosterView.dungeon ~= current then rosterView = nil end
             local total
@@ -477,7 +559,7 @@ local function renderDetail(reset)
         subtitle:SetText("")
     end
     local browsing = browsingLoot()
-    lootBar:SetShown(browsing)
+    lootBar:SetShown(browsing and mode ~= "Tier Gear")
     if browsing then
         for name, check in pairs(typeChecks) do
             check:SetChecked(selectedTypes[name] or (name == "All" and not next(selectedTypes)))
@@ -513,17 +595,20 @@ local function render(reset)
     local rows, preferred, previous, selectedIndex = {}, nil, current, 1
     indexNeeds(searchField():GetText():lower())
     local query = dungeonSearch:GetText():lower()
-    for _, d in ipairs(ns.dungeons) do
-        local eligible = (mode == "Dungeon loot" and not d.raidSize) or (mode == "Raid loot" and d.raidSize) or (mode == "Guild needs" and ns.guildKey and results[d])
+    for _, d in ipairs(groups) do
+        local eligible = (mode == "Dungeon loot" and not d.raidSize and not d.tier) or (mode == "Tier Gear" and d.class == tierClass) or (mode == "Raid loot" and d.raidSize) or (mode == "Guild needs" and ns.guildKey and results[d])
             or (mode == "My wishlist" and results[d])
         if eligible and matches(d.name, query) then
             rows[#rows + 1] = d
             if d.name == selectedDungeon[mode] then preferred, selectedIndex = d, #rows end
         end
     end
-    local hasRaid = false
-    for _, d in ipairs(rows) do if d.raidSize then hasRaid = true break end end
-    dungeonCount:SetText(hasRaid and plural(#rows, "instance", "instances") or plural(#rows, "dungeon", "dungeons"))
+    local hasRaid, hasTier = false, false
+    for _, d in ipairs(rows) do
+        hasRaid = hasRaid or d.raidSize
+        hasTier = hasTier or d.tier
+    end
+    dungeonCount:SetText(hasTier and plural(#rows, "group", "groups") or hasRaid and plural(#rows, "instance", "instances") or plural(#rows, "dungeon", "dungeons"))
     current = preferred or rows[1]
     if mode == "Guild needs" and current then selectedDungeon[mode] = current.name end
     sidebar:SetRows(rows, reset)
@@ -552,7 +637,7 @@ local function render(reset)
 end
 
 local function clearFilters()
-    if filters[mode] then filters[mode] = {} else selectedTypes = {} end
+    if filters[mode] then filters[mode] = {} elseif mode ~= "Tier Gear" then selectedTypes = {} end
     ready = false
     searchField():SetText("")
     dungeonSearch:SetText("")
@@ -616,7 +701,10 @@ local function layoutTab()
     local needs = filters[mode] ~= nil
     needsToolbar:SetShown(needs)
     dungeonCount:SetShown(needs)
-    dungeonSearch.holder:SetShown(not needs)
+    dungeonSearch.holder:SetShown(not needs and mode ~= "Tier Gear")
+    classPicker:SetShown(mode == "Tier Gear")
+    classPicker.caption:SetText(tierClass)
+    acquisition:SetShown(mode == "Tier Gear")
     lootSearch.holder:SetShown(not needs)
     local top = needs and 146 or 102
     place(rail, frame, 14, top)
@@ -645,7 +733,7 @@ local function switch(name)
     end
     workspace:Show()
     if name == mode then render(false) return end
-    local sameKind = current and ((name == "Raid loot" and current.raidSize) or (name == "Dungeon loot" and not current.raidSize))
+    local sameKind = current and ((name == "Raid loot" and current.raidSize) or (name == "Dungeon loot" and not current.raidSize and not current.tier))
     if current and (sameKind or name == "My wishlist" or (name == "Guild needs" and not selectedDungeon[name])) then
         selectedDungeon[name] = current.name
     end
@@ -653,6 +741,7 @@ local function switch(name)
     dungeonSearch:ClearFocus()
     if filters[mode] then savedQueries[mode] = needsSearch:GetText() end
     mode = name
+    lootSearch.hint:SetText(mode == "Tier Gear" and "Find an item or equipment slot" or "Find a boss, item or equipment slot")
     dungeonSearch.hint:SetText(mode == "Raid loot" and "Find a raid" or "Find a dungeon or wing")
     ready = false
     dungeonSearch:SetText("")
@@ -668,7 +757,7 @@ local function makeDungeon(parent, w, h)
         selectedDungeon[mode] = d.name
         current = d
         rosterView = showMembers and { dungeon = d } or nil
-        if not d.raidSize then ns.character.lastDungeon = d.name end
+        if not d.raidSize and not d.tier then ns.character.lastDungeon = d.name end
         sidebar:Paint()
         renderDetail(true)
     end
@@ -677,6 +766,9 @@ local function makeDungeon(parent, w, h)
     b:ClearAllPoints()
     b.art = icon(b, 29, 7, 5)
     b.name = label(b, "GameFontHighlight", 43, 4, w - 47)
+    b.tierBadge = box(b, 42, 20, 58, 16, raised)
+    b.tierText = label(b.tierBadge, "GameFontHighlightSmall", 0, 1, 58, accent)
+    b.tierText:SetJustifyH("CENTER")
     b.meta = label(b, "GameFontHighlightSmall", 43, 22, 75, muted)
     b.count = label(b, "GameFontHighlightSmall", 117, 22, w - 124, muted)
     b.count:SetJustifyH("RIGHT")
@@ -692,8 +784,11 @@ local function paintDungeon(row, d)
     local counts = resultCounts[d]
     local n = counts and counts.people or guildCounts[d] or 0
     local note = mode == "My wishlist" and plural(counts.items, "item", "items") or plural(n, "member", "members")
+    row.tierBadge:SetShown(d.tier ~= nil)
+    row.tierText:SetText(d.tier or "")
+    row.meta:SetShown(not d.tier)
     row.meta:SetText(d.raidSize and (d.raidSize .. "-player raid") or ("Lv. " .. d.levels))
-    row.count:SetText(n > 0 and note or "")
+    row.count:SetText(mode == "Tier Gear" and plural(d.count, "piece", "pieces") or n > 0 and note or "")
     row.count:SetShown(mode ~= "Guild needs")
     row.members:SetShown(mode == "Guild needs")
     row.members.caption:SetText(note)
@@ -735,6 +830,7 @@ local function itemTip(row)
     GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
     GameTooltip:SetHyperlink("item:" .. e.id)
     if not GameTooltip:GetItem() then GameTooltip:SetText(ns.items[e.id][1], itemColor(e.id)) end
+    if e.acquisition then GameTooltip:AddLine(e.acquisition, muted[1], muted[2], muted[3], true) end
     GameTooltip:Show()
 end
 
@@ -833,6 +929,23 @@ function ns.Refresh()
     end
 end
 
+local function offerToken(reward)
+    local token = tokenForReward[reward]
+    if not token or ns.mine[token] then return end
+    local key = "INDIRENEED_TRACK_TOKEN"
+    if not StaticPopupDialogs[key] then
+        StaticPopupDialogs[key] = {
+            text = "Also track %s as Need for %s?",
+            button1 = YES, button2 = NO, timeout = 0, whileDead = true, hideOnEscape = true,
+            OnAccept = function(_, item)
+                local required = tokenForReward[item]
+                if ns.mine[item] and not ns.mine[required] then ns.SetNeed(required, 2) end
+            end,
+        }
+    end
+    StaticPopup_Show(key, ns.items[token][1], ns.items[reward][1], reward)
+end
+
 local function openGear(id)
     dungeonSearch:ClearFocus()
     lootSearch:ClearFocus()
@@ -873,6 +986,7 @@ local function openGear(id)
                 editor:Hide()
             end
             refreshGearChoices()
+            if not intent and ns.mine[editor.id] then offerToken(editor.id) end
         end
         for group, use in ipairs({ "Main Spec", "Off Spec" }) do
             local top = 92 + (group - 1) * 35
@@ -1030,9 +1144,9 @@ local function paintLoot(row, e, index)
         row.art:SetTexture(itemIcon(e.id))
         row.name:SetText(item[1])
         row.name:SetTextColor(itemColor(e.id))
-        row.meta:SetWidth(e.source and 224 or 375)
-        row.meta:SetText(e.source or item[2])
-        row.slot:SetText(e.source and item[2] or "")
+        row.meta:SetWidth((e.source or e.acquisition) and 235 or 375)
+        row.meta:SetText(e.acquisition and e.acquisition:match("[^\n]+") or e.source or item[2])
+        row.slot:SetText(e.owned and (item[2] .. " (owned)") or (e.source or e.acquisition) and item[2] or "")
     else
         row.fill:SetColorTexture(unpack(raised))
         row.heading:SetWidth(row:GetWidth() - (e.who and 365 or 24))
@@ -1108,8 +1222,8 @@ makePage.Members = function()
         if not keep then chosen = names[1] end
         directory:SetRows(names, reset)
         local needs = chosen and lists[chosen]
-        local byDungeon, rows, count, groups = {}, {}, 0, 0
-        local hasRaid = false
+        local byDungeon, rows, count, groupCount = {}, {}, 0, 0
+        local hasRaid, hasTier = false, false
         for id, code in pairs(needs or {}) do
             local intent = ns.Intent(id, code)
             if intent and sources[id] then
@@ -1120,10 +1234,11 @@ makePage.Members = function()
                 end
             end
         end
-        for _, d in ipairs(ns.dungeons) do
+        for _, d in ipairs(groups) do
             local items = byDungeon[d]
             if items then
-                groups = groups + 1
+                groupCount = groupCount + 1
+                hasTier = hasTier or d.tier
                 if d.raidSize then hasRaid = true end
                 rows[#rows + 1] = { header = d.name }
                 table.sort(items, function(a, b)
@@ -1134,7 +1249,7 @@ makePage.Members = function()
             end
         end
         heading:SetText(chosen or "Members")
-        meta:SetText(chosen and (ns.Presence(chosen) .. "   " .. plural(count, "item", "items") .. " in " .. (hasRaid and plural(groups, "instance", "instances") or plural(groups, "dungeon", "dungeons"))) or "")
+        meta:SetText(chosen and (ns.Presence(chosen) .. "   " .. plural(count, "item", "items") .. " in " .. (hasTier and plural(groupCount, "group", "groups") or hasRaid and plural(groupCount, "instance", "instances") or plural(groupCount, "dungeon", "dungeons"))) or "")
         drops:SetRows(rows, reset or chosen ~= previous)
         previous = chosen
         emptyText:SetShown(count == 0)
@@ -1242,7 +1357,7 @@ local function makeGuide()
         description:SetWordWrap(true)
         description:SetText(copy)
     end
-    section(70, "Find a drop", "Open Dungeon loot or Raid loot and pick an instance. Drops are grouped by source. Search by name or slot, or check an item type. With chat open, Shift-click an item name or icon to link it.")
+    section(70, "Find a drop", "Browse Dungeon loot or Raid loot by encounter. In Tier Gear, choose a class and tier to see owned pieces and track rewards by slot. With chat open, Shift-click an item name or icon to link it.")
     section(134, "Track equipment", "Click Track gear. Choose BiS (Best in Slot), Upgrade or Want for Main Spec, Off Spec or both. Click a selected priority again to clear it. Vanity tracks appearance and clears both spec choices.")
     section(213, "Track other drops", "Need a drop for a quest or recipe? Mark it Need. Use Want for an optional pickup. Click the same choice again to take it off your list.")
     section(277, "Edit your wishlist", "In My wishlist, search or filter to find a drop across dungeons. Click its priority to edit it. When you receive a tracked item, it leaves your list and a message appears in chat.")
@@ -1264,9 +1379,9 @@ local function makeNavigation()
     label(mast, "GameFontNormalLarge", 60, 17, 420, primary):SetText("In Dire Need")
     button(mast, "Close", W - 72, 14, 54, 25, function() frame:Hide() end)
     box(frame, 14, 93, W - 28, 1, border)
-    for i, name in ipairs({ "Dungeon loot", "Raid loot", "My wishlist", "Guild needs", "Members", "Settings" }) do
-        local left = name == "Settings" and W - 176 or 14 + (i - 1) * 125
-        local width = name == "Settings" and 92 or 120
+    for i, name in ipairs({ "Dungeon loot", "Raid loot", "Tier Gear", "My wishlist", "Guild needs", "Members", "Settings" }) do
+        local left = name == "Settings" and W - 176 or 14 + (i - 1) * 118
+        local width = name == "Settings" and 92 or 113
         local tab = button(frame, name, left, 60, width, 33, function() switch(name) end)
         tab.line = box(tab, 10, 31, width - 20, 2, accent)
         tabs[name] = tab
@@ -1286,6 +1401,53 @@ local function makeDetailHeader()
     rosterButton = button(body, "", 471, 31, 147, 24, function()
         if rosterView then rosterView = nil else rosterView = { dungeon = current } end
         renderDetail(true)
+    end)
+end
+
+local function makeClassPicker()
+    if UnitClass then
+        local _, token = UnitClass("player")
+        if token then tierClass = token:sub(1, 1) .. token:sub(2):lower() end
+    end
+    classPicker = button(rail, tierClass, 6, 7, 225, 28, function(anchor)
+        MenuUtil.CreateContextMenu(anchor, function(_, menu)
+            menu:CreateTitle("Class")
+            for _, class in ipairs(classes) do
+                menu:CreateRadio(class, function() return tierClass == class end, function()
+                    tierClass = class
+                    classPicker.caption:SetText(class)
+                    lootSearch:SetText("")
+                    render(true)
+                end)
+            end
+        end)
+    end)
+    addCaret(classPicker)
+end
+
+local function registerBoardEvents()
+    frame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
+    frame:RegisterEvent("BAG_UPDATE_DELAYED")
+    frame:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+    frame:SetScript("OnEvent", function(self, event, id, success)
+        if event ~= "ITEM_DATA_LOAD_RESULT" then
+            if ready and self:IsShown() and not activePage and mode == "Tier Gear" then renderDetail(false) end
+            return
+        end
+        if not requestedQuality[id] or not success then return end
+        if not self:IsShown() then return end
+        for _, row in ipairs(detail.rows) do
+            if row.entry and row.entry.id == id then
+                row.name:SetTextColor(itemColor(id))
+                if GameTooltip:IsOwned(row) then itemTip(row) end
+            end
+        end
+        if activePage == "Members" then
+            for _, row in ipairs(pages.Members.drops.rows) do
+                if row.entry and row.entry.id == id then row.name:SetTextColor(itemColor(id)) end
+            end
+        end
+        if editor and editor:IsShown() and editor.id == id then editor.name:SetTextColor(itemColor(id)) end
     end)
 end
 
@@ -1312,6 +1474,7 @@ local function build()
     needsSearch = field(needsToolbar, "Search instances, members, items or bosses", 7, 5, 273, function() render(true) end)
     rail = box(workspace, 14, 102, 237, 447, panel)
     dungeonSearch = field(rail, "Find a dungeon or wing", 6, 7, 225, function() render(true) end)
+    makeClassPicker()
     dungeonCount = label(rail, "GameFontHighlight", 10, 12, 217, primary)
     sidebar = list(rail, 0, 45, 237, 40, 10, makeDungeon, paintDungeon)
     body = box(workspace, 260, 102, 632, 447, panel)
@@ -1319,26 +1482,12 @@ local function build()
     lootSearch = field(body, "Find a boss, item or equipment slot", 9, 63, 614, function()
         if filters[mode] then render(true) else renderDetail(true) end
     end)
+    acquisition = label(body, "GameFontHighlightSmall", 12, 99, 604, muted)
+    acquisition:SetWordWrap(true)
     makeFilters()
     makeLootFilters(body)
     detail = list(body, 4, 139, 624, 38, 8, makeLoot, paintLoot, 9)
-    frame:RegisterEvent("ITEM_DATA_LOAD_RESULT")
-    frame:SetScript("OnEvent", function(self, _, id, success)
-        if not requestedQuality[id] or not success then return end
-        if not self:IsShown() then return end
-        for _, row in ipairs(detail.rows) do
-            if row.entry and row.entry.id == id then
-                row.name:SetTextColor(itemColor(id))
-                if GameTooltip:IsOwned(row) then itemTip(row) end
-            end
-        end
-        if activePage == "Members" then
-            for _, row in ipairs(pages.Members.drops.rows) do
-                if row.entry and row.entry.id == id then row.name:SetTextColor(itemColor(id)) end
-            end
-        end
-        if editor and editor:IsShown() and editor.id == id then editor.name:SetTextColor(itemColor(id)) end
-    end)
+    registerBoardEvents()
     empty = label(detail, "GameFontHighlight", 24, 101, 562, muted)
     empty:SetJustifyH("CENTER")
     empty:SetWordWrap(true)
