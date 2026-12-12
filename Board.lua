@@ -815,6 +815,7 @@ end
 
 local function linkItemToChat(id, mouseButton)
     if not id or mouseButton ~= "LeftButton" or not IsModifiedClick("CHATLINK") then return end
+    id = ns.LinkID(id)
     local _, link = C_Item.GetItemInfo(id)
     if not link then
         local r, g, b = itemColor(id)
@@ -828,7 +829,7 @@ local function itemTip(row)
     local e = row.entry
     if not e or not e.id then return end
     GameTooltip:SetOwner(row, "ANCHOR_CURSOR")
-    GameTooltip:SetHyperlink("item:" .. e.id)
+    GameTooltip:SetHyperlink("item:" .. ns.LinkID(e.id))
     if not GameTooltip:GetItem() then GameTooltip:SetText(ns.items[e.id][1], itemColor(e.id)) end
     if e.acquisition then GameTooltip:AddLine(e.acquisition, muted[1], muted[2], muted[3], true) end
     GameTooltip:Show()

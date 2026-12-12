@@ -179,10 +179,28 @@ local function restoreCharacter(name)
     return profile
 end
 
+-- The two quest starters share one wishlist entry and use faction-specific links.
+local function wishlistID(id)
+    return id == 18423 and 18422 or id
+end
+
+function ns.LinkID(id)
+    if id == 18422 and UnitFactionGroup and UnitFactionGroup("player") == "Alliance" then return 18423 end
+    return id
+end
+
+local function mergeHeads(items)
+    if not items[18423] then return end
+    items[18422] = math.min(2, math.max(items[18422] or 0, items[18423]))
+    items[18423] = nil
+    return true
+end
+
 function ns.Lists()
     local result = { [ns.me] = ns.mine }
     for who, record in pairs(ns.guildCache or {}) do
         if who ~= ns.me and fullName(who) and (not rosterKnown or members[who] ~= nil) then
+            mergeHeads(record.items)
             result[who] = record.items
         end
     end
@@ -273,6 +291,7 @@ local function readRoster()
 end
 
 function ns.SetNeed(id, level)
+    id = wishlistID(id)
     if level ~= nil then
         local intent = ns.Intent(id, level)
         if not intent then return end
@@ -316,7 +335,7 @@ local function encode()
                 entry = id .. ":" .. intent.off .. "," .. id .. ":" .. intent.main .. ","
             else
                 local value = kind == "T" and intent.code or intent.legacy
-                entry = id .. ":" .. value .. ","
+                entry = ns.LinkID(id) .. ":" .. value .. ","
             end
             if #part + #entry > 200 then
                 chunks[#chunks + 1], part = part, ""
@@ -437,6 +456,7 @@ local function initializePlayer()
     ns.me = name
     ns.character = restoreCharacter(name)
     ns.mine = ns.character.items
+    if mergeHeads(ns.mine) then ns.character.rev = math.max(GetServerTime(), ns.character.rev + 1) end
     ns.InitMinimap()
     updateGuild()
     readRoster()
@@ -467,7 +487,7 @@ local function receivedLoot(message)
     for _, pattern in ipairs(receiptPatterns) do
         local link = message:match(pattern)
         local id = tonumber(link and link:match("|Hitem:(%d+)"))
-        if id and ns.mine[id] then
+        if id and ns.mine[wishlistID(id)] then
             ns.SetNeed(id, nil)
             if ns.guildKey then receipts[#receipts + 1] = ("L/%d/%d"):format(ns.character.rev, id) end
             if ns.options.personalLoot ~= false then
