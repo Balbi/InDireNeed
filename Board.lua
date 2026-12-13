@@ -813,8 +813,11 @@ local function itemColor(id)
     return c.r, c.g, c.b
 end
 
-local function linkItemToChat(id, mouseButton)
-    if not id or mouseButton ~= "LeftButton" or not IsModifiedClick("CHATLINK") then return end
+local dressingRoomHooked = false
+local function modifiedItemClick(id, mouseButton)
+    if not id or mouseButton ~= "LeftButton" then return end
+    local chatLink = IsModifiedClick("CHATLINK")
+    if not chatLink and not IsModifiedClick("DRESSUP") then return end
     id = ns.LinkID(id)
     local _, link = C_Item.GetItemInfo(id)
     if not link then
@@ -822,7 +825,19 @@ local function linkItemToChat(id, mouseButton)
         link = ("|cff%02x%02x%02x|Hitem:%d|h[%s]|h|r"):format(
             math.floor(r * 255 + .5), math.floor(g * 255 + .5), math.floor(b * 255 + .5), id, ns.items[id][1])
     end
-    ChatFrameUtil.InsertLink(link)
+    if chatLink then
+        ChatFrameUtil.InsertLink(link)
+    else
+        DressUpItemLink(link)
+        if DressUpFrame and DressUpFrame:IsShown() then
+            -- Keep the native preview visible above our centered board.
+            frame:SetFrameStrata("LOW")
+            if not dressingRoomHooked then
+                DressUpFrame:HookScript("OnHide", function() frame:SetFrameStrata("DIALOG") end)
+                dressingRoomHooked = true
+            end
+        end
+    end
 end
 
 local function itemTip(row)
@@ -966,7 +981,7 @@ local function openGear(id)
         local itemHeader = CreateFrame("Button", nil, card)
         itemHeader:SetPoint("TOPLEFT", 16, -12)
         itemHeader:SetSize(332, 48)
-        itemHeader:SetScript("OnClick", function(_, mouseButton) linkItemToChat(editor.id, mouseButton) end)
+        itemHeader:SetScript("OnClick", function(_, mouseButton) modifiedItemClick(editor.id, mouseButton) end)
         editor.art = icon(card, 36, 16, 14)
         editor.name = label(card, "GameFontNormalLarge", 64, 14, 284)
         editor.slot = label(card, "GameFontHighlightSmall", 65, 39, 318, muted)
@@ -1037,7 +1052,7 @@ end
 
 local function makeLoot(parent, w, h)
     local row = CreateFrame("Button", nil, parent)
-    row:SetScript("OnClick", function(self, mouseButton) linkItemToChat(self.entry and self.entry.id, mouseButton) end)
+    row:SetScript("OnClick", function(self, mouseButton) modifiedItemClick(self.entry and self.entry.id, mouseButton) end)
     row:SetSize(w, h - 1)
     row:EnableMouse(true)
     row.fill = solid(row, ink)
@@ -1196,7 +1211,7 @@ makePage.Members = function()
         row.section = label(row, "GameFontNormal", 10, 10, width - 20)
         row:SetScript("OnEnter", itemTip)
         row:SetScript("OnLeave", GameTooltip_Hide)
-        row:SetScript("OnClick", function(self, mouse) linkItemToChat(self.entry and self.entry.id, mouse) end)
+        row:SetScript("OnClick", function(self, mouse) modifiedItemClick(self.entry and self.entry.id, mouse) end)
         return row
     end
     local drops = list(pane, 4, 66, 624, 37, 10, makeDrop, function(row, e, index)
@@ -1358,7 +1373,7 @@ local function makeGuide()
         description:SetWordWrap(true)
         description:SetText(copy)
     end
-    section(70, "Find a drop", "Browse Dungeon loot or Raid loot by encounter. In Tier Gear, choose a class and tier to see owned pieces and track rewards by slot. With chat open, Shift-click an item name or icon to link it.")
+    section(70, "Find a drop", "Browse Dungeon loot or Raid loot by encounter. In Tier Gear, choose a class and tier to see owned pieces and track rewards by slot. Ctrl-click gear to try it on. Shift-click an item to link it in open chat.")
     section(134, "Track equipment", "Click Track gear. Choose BiS (Best in Slot), Upgrade or Want for Main Spec, Off Spec or both. Click a selected priority again to clear it. Vanity tracks appearance and clears both spec choices.")
     section(213, "Track other drops", "Need a drop for a quest or recipe? Mark it Need. Use Want for an optional pickup. Click the same choice again to take it off your list.")
     section(277, "Edit your wishlist", "In My wishlist, search or filter to find a drop across dungeons. Click its priority to edit it. When you receive a tracked item, it leaves your list and a message appears in chat.")
