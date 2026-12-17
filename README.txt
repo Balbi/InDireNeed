@@ -46,7 +46,7 @@ Open Raid loot for level 60 raid drops. Tracked raid items also appear in My
 wishlist, Guild needs and Members. Boss assignments are community reports;
 a dated item listing alone does not establish a drop location.
 
-Forever launch raid sources (checked December 11, 2026)
+Forever launch raid sources (checked December 16, 2026)
 New boss assignments use the Dropped by field on Wowhead Forever item records.
 For example, Astral Veil lists Vaelorian of the Time-Lost Battalion.
 https://www.wowhead.com/forever/item=278539/astral-veil
@@ -57,5 +57,5 @@ Barrow Deeps progression shards and their bosses:
 https://umbralmarket.com/forever/guides/barrow-deeps
 
 Boss and trash tables cross-checked against Method and Wowhead Forever.
-Hyjal rewards with only a raid-level report appear under Source unconfirmed.
+Raid rewards with only a raid-level report appear under Source unconfirmed.
 https://www.method.gg/wow-forever/all-wow-forever-phase-1-raid-loot-hyjal-summit-the-barrow-deeps-and-onyxias-lair

@@ -31,12 +31,6 @@ local sources = {}
 local groups = {}
 for _, d in ipairs(ns.dungeons) do groups[#groups + 1] = d end
 for _, d in ipairs(ns.tiers) do groups[#groups + 1] = d end
--- Keep tokens with unconfirmed bosses accessible in personal and guild wishlists.
-groups[#groups + 1] = {
-    name = "Raid tokens", tier = "Tier 1", order = #ns.tiers + 1, levels = "60",
-    icon = "Interface\\Icons\\INV_Misc_QuestionMark",
-    bosses = { { "Drop location unconfirmed", 279034, 279035, 279036, 279037, 279038, 279039 } },
-}
 for _, d in ipairs(groups) do
     local low, high = d.levels:match("^(%d+)%D+(%d+)")
     d.minLevel = tonumber(low or d.levels:match("%d+")) or 0
@@ -83,6 +77,7 @@ local upgradeQuest = {
 }
 local raidTokenSource = {
     Head = "Onyxia (Onyxia's Lair)", Shoulder = "Kathris the Haunted (Hyjal Summit)",
+    Hands = "Ravus and Darlissa (Barrow Deeps)", Legs = "Sonya Darkhallow (Barrow Deeps)",
     Chest = "The Wild King (Hyjal Summit)", Feet = "Tracker Stillwind (Hyjal Summit)",
 }
 local function tierGuide(d)
